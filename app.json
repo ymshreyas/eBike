@@ -51,6 +51,14 @@
     "experiments": {
       "typedRoutes": true,
       "reactCompiler": true
+    },
+    "extra": {
+      "ble": {
+        "serviceUuid": "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx",
+        "telemetryCharUuid": "yyyyyyyy-yyyy-yyyy-yyyy-yyyyyyyyyyyy",
+        "commandCharUuid": "zzzzzzzz-zzzz-zzzz-zzzz-zzzzzzzzzzzz"
+      },
+      "apiBaseUrl": "http://192.168.1.36:4000"
     }
   }
 }

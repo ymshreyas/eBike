@@ -239,8 +239,8 @@ export default function Index() {
   const isConnected = connectionStatus === "CONNECTED";
 
   useEffect(() => {
-    if (!loadingProfile && !profile) router.replace("/setup");
-  }, [loadingProfile, profile]);
+    if (!loadingProfile && !profile) router.replace("/welcome");
+  }, [loadingProfile, profile, router]);
 
   if (loadingProfile) return null;
 

@@ -6,6 +6,8 @@ import {
     saveProfile,
 } from "../storage/profile";
 import { darkTheme, lightTheme } from "../theme/color";
+import { apiFetch } from "../api/client";
+import { useAuth } from "./AuthContext";
 
 type ThemeMode = "dark" | "light";
 
@@ -24,6 +26,7 @@ type AppContextType = {
 const AppContext = createContext<AppContextType | null>(null);
 
 export function AppProvider({ children }: { children: React.ReactNode }) {
+  const { token, isAuthed } = useAuth();
   const [themeMode, setThemeMode] = useState<ThemeMode>("dark");
   const theme = themeMode === "dark" ? darkTheme : lightTheme;
 
@@ -38,6 +41,24 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     })();
   }, []);
 
+  // If logged in, prefer server profile (but keep local fallback).
+  useEffect(() => {
+    (async () => {
+      if (!isAuthed || !token) return;
+      try {
+        const res = await apiFetch<{ profile: Profile | null }>("/me/profile", {
+          token,
+        });
+        if (res.profile) {
+          setProfile(res.profile);
+          await saveProfile(res.profile);
+        }
+      } catch {
+        // ignore - offline or server unavailable
+      }
+    })();
+  }, [isAuthed, token]);
+
   function toggleTheme() {
     setThemeMode((prev) => (prev === "dark" ? "light" : "dark"));
   }
@@ -45,6 +66,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   async function setProfileAndSave(p: Profile) {
     setProfile(p);
     await saveProfile(p);
+
+    if (isAuthed && token) {
+      try {
+        await apiFetch<{ ok: true }>("/me/profile", {
+          method: "PUT",
+          token,
+          body: p,
+        });
+      } catch {
+        // ignore - we'll retry next time user saves / next launch
+      }
+    }
   }
 
   async function logout() {

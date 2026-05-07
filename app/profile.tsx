@@ -10,18 +10,20 @@ import {
   View,
 } from "react-native";
 import { useApp } from "../src/context/AppContext";
+import { useAuth } from "../src/context/AuthContext";
 
 const wheelSizes = ['24"', '26"', '27.5"', '29"', "700c"];
 
 export default function Profile() {
   const router = useRouter();
   const { theme, profile, setProfileAndSave, logout } = useApp();
+  const { isAuthed, logout: authLogout, user } = useAuth();
+
+  const [riderName, setRiderName] = useState(profile?.riderName ?? "");
+  const [wheelSize, setWheelSize] = useState(profile?.wheelSize ?? '26"');
+  const [contact, setContact] = useState(profile?.contactNumber ?? "+91 ");
 
   if (!profile) return null;
-
-  const [riderName, setRiderName] = useState(profile.riderName);
-  const [wheelSize, setWheelSize] = useState(profile.wheelSize);
-  const [contact, setContact] = useState(profile.contactNumber);
 
   async function handleSave() {
     if (!riderName.trim()) {
@@ -124,6 +126,9 @@ export default function Profile() {
         <Text style={[styles.meta, { color: theme.muted }]}>
           Warranty: {profile.warrantyStatus} • Device: {profile.deviceType}
         </Text>
+        <Text style={[styles.meta, { color: theme.muted }]}>
+          Sync: {isAuthed ? `ON (${user?.username})` : "OFF"}
+        </Text>
 
         {/* Save */}
         <Pressable
@@ -141,6 +146,7 @@ export default function Profile() {
           ]}
           onPress={async () => {
             await logout();
+            await authLogout();
             router.replace("/setup");
           }}
         >

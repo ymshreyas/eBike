@@ -9,12 +9,14 @@ import {
     View,
 } from "react-native";
 import { useApp } from "../src/context/AppContext";
+import { useAuth } from "../src/context/AuthContext";
 
 const wheelSizes = ['24"', '26"', '27.5"', '29"', "700c"];
 
 export default function Setup() {
   const router = useRouter();
   const { theme, setProfileAndSave } = useApp();
+  const { isAuthed } = useAuth();
 
   const [riderName, setRiderName] = useState("");
   const [wheelSize, setWheelSize] = useState('26"');
@@ -45,6 +47,17 @@ export default function Setup() {
       </Text>
 
       <View style={[styles.card, { backgroundColor: theme.card }]}>
+        {!isAuthed && (
+          <Pressable
+            onPress={() => router.push("/auth")}
+            style={[styles.outlineBtn, { borderColor: theme.border }]}
+          >
+            <Text style={[styles.outlineText, { color: theme.text }]}>
+              Login for profile sync
+            </Text>
+          </Pressable>
+        )}
+
         <Text style={[styles.label, { color: theme.muted }]}>Rider Name</Text>
         <TextInput
           value={riderName}
@@ -124,6 +137,14 @@ const styles = StyleSheet.create({
     padding: 18,
     borderRadius: 18,
   },
+  outlineBtn: {
+    borderWidth: 1,
+    borderRadius: 16,
+    paddingVertical: 12,
+    alignItems: "center",
+    marginBottom: 14,
+  },
+  outlineText: { fontSize: 14, fontWeight: "900" },
   label: {
     fontSize: 12,
     fontWeight: "800",

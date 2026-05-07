@@ -253,27 +253,51 @@
 //   return ctx;
 // }
 import { Buffer } from "buffer";
+import Constants from "expo-constants";
 import React, {
   createContext,
   useContext,
   useEffect,
+  useCallback,
   useMemo,
   useRef,
   useState,
 } from "react";
 import { Alert, PermissionsAndroid, Platform } from "react-native";
-import type { Characteristic, Device } from "react-native-ble-plx";
+import type { Characteristic, Device, Subscription } from "react-native-ble-plx";
 import { BleManager } from "react-native-ble-plx";
 
-// 🔧 REPLACE with your real UUIDs from IoT team
-const SERVICE_UUID = "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx";
-const TELEMETRY_CHAR_UUID = "yyyyyyyy-yyyy-yyyy-yyyy-yyyyyyyyyyyy";
-const COMMAND_CHAR_UUID = "zzzzzzzz-zzzz-zzzz-zzzz-zzzzzzzzzzzz";
+type BleConfig = {
+  serviceUuid: string;
+  telemetryCharUuid: string;
+  commandCharUuid: string;
+};
+
+function getBleConfig(): BleConfig {
+  // app.json -> expo.extra.ble
+  const extra: any = Constants.expoConfig?.extra;
+  const ble = extra?.ble;
+
+  const serviceUuid = ble?.serviceUuid;
+  const telemetryCharUuid = ble?.telemetryCharUuid;
+  const commandCharUuid = ble?.commandCharUuid;
+
+  if (
+    typeof serviceUuid !== "string" ||
+    typeof telemetryCharUuid !== "string" ||
+    typeof commandCharUuid !== "string"
+  ) {
+    throw new Error("Missing BLE UUID config (expo.extra.ble)");
+  }
+
+  return { serviceUuid, telemetryCharUuid, commandCharUuid };
+}
 
 type ConnectionStatus = "DISCONNECTED" | "SCANNING" | "CONNECTING" | "CONNECTED";
 
 export type Telemetry = {
   speed: number;
+  batteryV: number;
   batteryPct: number;
   temperature: number;
   cadence: number;
@@ -299,6 +323,7 @@ const BluetoothContext = createContext<BluetoothContextType | null>(null);
 
 export function BluetoothProvider({ children }: { children: React.ReactNode }) {
   const managerRef = useRef<BleManager | null>(null);
+  const disconnectSubRef = useRef<Subscription | null>(null);
 
   const [isScanning, setIsScanning] = useState(false);
   const [devices, setDevices] = useState<Device[]>([]);
@@ -308,6 +333,7 @@ export function BluetoothProvider({ children }: { children: React.ReactNode }) {
 
   const [telemetry, setTelemetry] = useState<Telemetry>({
     speed: 0,
+    batteryV: 0,
     batteryPct: 0,
     temperature: 0,
     cadence: 0,
@@ -318,6 +344,8 @@ export function BluetoothProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     managerRef.current = new BleManager();
     return () => {
+      disconnectSubRef.current?.remove();
+      disconnectSubRef.current = null;
       managerRef.current?.destroy();
       managerRef.current = null;
     };
@@ -329,7 +357,7 @@ export function BluetoothProvider({ children }: { children: React.ReactNode }) {
     return m;
   }
 
-  function upsertDevice(newDevice: Device) {
+  const upsertDevice = useCallback((newDevice: Device) => {
     setDevices((prev) => {
       const idx = prev.findIndex((d) => d.id === newDevice.id);
       if (idx !== -1) {
@@ -339,7 +367,7 @@ export function BluetoothProvider({ children }: { children: React.ReactNode }) {
       }
       return [newDevice, ...prev];
     });
-  }
+  }, []);
 
   async function requestPermissions() {
     if (Platform.OS !== "android") return true;
@@ -363,14 +391,14 @@ export function BluetoothProvider({ children }: { children: React.ReactNode }) {
     return loc === PermissionsAndroid.RESULTS.GRANTED;
   }
 
-  function stopScan() {
+  const stopScan = useCallback(() => {
     try {
       getManager().stopDeviceScan();
     } catch {}
     setIsScanning(false);
-  }
+  }, []);
 
-  async function startScan() {
+  const startScan = useCallback(async () => {
     const manager = getManager();
 
     stopScan();
@@ -402,14 +430,17 @@ export function BluetoothProvider({ children }: { children: React.ReactNode }) {
     });
 
     setTimeout(stopScan, 15000);
-  }
+  }, [stopScan, upsertDevice]);
 
-  async function connectToDevice(device: Device) {
+  const connectToDevice = useCallback(async (device: Device) => {
     const manager = getManager();
 
     try {
       stopScan();
       setConnectionStatus("CONNECTING");
+
+      disconnectSubRef.current?.remove();
+      disconnectSubRef.current = null;
 
       const d = await manager.connectToDevice(device.id);
       await d.discoverAllServicesAndCharacteristics();
@@ -417,17 +448,33 @@ export function BluetoothProvider({ children }: { children: React.ReactNode }) {
       setConnectedDevice(d);
       setConnectionStatus("CONNECTED");
 
+      disconnectSubRef.current = manager.onDeviceDisconnected(d.id, () => {
+        setConnectedDevice(null);
+        setConnectionStatus("DISCONNECTED");
+      });
+
       subscribeTelemetry(d);
     } catch (e: any) {
       Alert.alert("Connect error", e?.message);
       setConnectionStatus("DISCONNECTED");
     }
-  }
+  }, [stopScan]);
 
   function subscribeTelemetry(device: Device) {
+    let cfg: BleConfig;
+    try {
+      cfg = getBleConfig();
+    } catch {
+      Alert.alert(
+        "BLE not configured",
+        "Set expo.extra.ble UUIDs in app.json, then rebuild the dev client."
+      );
+      return;
+    }
+
     device.monitorCharacteristicForService(
-      SERVICE_UUID,
-      TELEMETRY_CHAR_UUID,
+      cfg.serviceUuid,
+      cfg.telemetryCharUuid,
       (error: any, char: Characteristic | null) => {
         if (error || !char?.value) return;
 
@@ -437,6 +484,7 @@ export function BluetoothProvider({ children }: { children: React.ReactNode }) {
 
           setTelemetry({
             speed: data.speed_kph ?? 0,
+            batteryV: data.bat_v ?? 0,
             batteryPct: data.bat_pct ?? 0,
             temperature: data.temp_c ?? 0,
             cadence: data.cad_rpm ?? 0,
@@ -450,8 +498,28 @@ export function BluetoothProvider({ children }: { children: React.ReactNode }) {
     );
   }
 
-  async function sendCommand(cmd: string, val: number) {
-    if (!connectedDevice) {console.log("❌ No device connected");return;}
+  const sendCommand = useCallback(async (cmd: string, val: number) => {
+    if (!connectedDevice) {
+      console.log("❌ No device connected");
+      return;
+    }
+
+    let cfg: BleConfig;
+    try {
+      cfg = getBleConfig();
+    } catch {
+      console.log("❌ BLE UUIDs not configured (expo.extra.ble)");
+      return;
+    }
+
+    // Spec: power/brake are 0/1, throttle is 0-100 percentage
+    if (cmd === "power" || cmd === "brake") {
+      if (!(val === 0 || val === 1)) return;
+    } else if (cmd === "throttle") {
+      const n = Number(val);
+      if (!Number.isFinite(n) || n < 0 || n > 100) return;
+      val = Math.round(n);
+    }
 
     const payload = JSON.stringify({ cmd, val });
     const base64 = Buffer.from(payload, "utf-8").toString("base64");
@@ -460,24 +528,29 @@ export function BluetoothProvider({ children }: { children: React.ReactNode }) {
 
     try {
       await connectedDevice.writeCharacteristicWithoutResponseForService(
-        SERVICE_UUID,
-        COMMAND_CHAR_UUID,
+        cfg.serviceUuid,
+        cfg.commandCharUuid,
         base64
       );
-      console.log("✅ Sent to device")
-    } catch (e) {console.log("❌ BLE write failed", e);}
-  }
+      console.log("✅ Sent to device");
+    } catch (e) {
+      console.log("❌ BLE write failed", e);
+    }
+  }, [connectedDevice]);
 
-  async function disconnectDevice() {
+  const disconnectDevice = useCallback(async () => {
     if (!connectedDevice) return;
 
     try {
       await getManager().cancelDeviceConnection(connectedDevice.id);
     } catch {}
 
+    disconnectSubRef.current?.remove();
+    disconnectSubRef.current = null;
+
     setConnectedDevice(null);
     setConnectionStatus("DISCONNECTED");
-  }
+  }, [connectedDevice]);
 
   const value = useMemo(
     () => ({
@@ -492,7 +565,18 @@ export function BluetoothProvider({ children }: { children: React.ReactNode }) {
       disconnectDevice,
       sendCommand,
     }),
-    [isScanning, devices, connectedDevice, connectionStatus, telemetry]
+    [
+      isScanning,
+      devices,
+      connectedDevice,
+      connectionStatus,
+      telemetry,
+      startScan,
+      stopScan,
+      connectToDevice,
+      disconnectDevice,
+      sendCommand,
+    ]
   );
 
   return (
